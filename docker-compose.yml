@@ -1,0 +1,120 @@
+services:
+  cdms-db:
+    image: postgres:16-alpine
+    container_name: cdms-postgres
+    restart: unless-stopped
+    volumes:
+      - cdms_postgres_data:/var/lib/postgresql/data/
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-cdms123}
+      - POSTGRES_DB=${CDMS_DB:-cdms_db}
+    ports:
+      - "5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${CDMS_DB:-cdms_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  vietful-db:
+    image: postgres:16-alpine
+    container_name: vietful-postgres
+    restart: unless-stopped
+    volumes:
+      - vietful_postgres_data:/var/lib/postgresql/data/
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-vietful123}
+      - POSTGRES_DB=${VIETFUL_DB:-vietful_db}
+    ports:
+      - "5435:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${VIETFUL_DB:-vietful_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  vietful-service:
+    build:
+      context: .
+      dockerfile: dockerfile
+      args:
+        DJANGO_ENV: local
+    container_name: vietful-service
+    restart: unless-stopped
+    command: "vietful"
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./vietful-service:/vietful-service
+      - ./entrypoint.sh:/app/entrypoint.sh
+    environment:
+      - DEBUG=True
+      - SECRET_KEY=${SECRET_KEY:-dev-only-secret-change-me}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-*}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-vietful123}@vietful-db:5432/${VIETFUL_DB:-vietful_db}
+      - CDMS_WEBHOOK_URL=http://web:8000/api/cdc/webhook/
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-vietful_secret_key}
+    healthcheck:
+      disable: true
+    depends_on:
+      vietful-db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: dockerfile
+      args:
+        DJANGO_ENV: local
+    container_name: cdms-web
+    restart: unless-stopped
+    command: "web"
+    volumes:
+      - ./cdms-backend:/cdms-backend
+      - ./entrypoint.sh:/app/entrypoint.sh
+    environment:
+      - DEBUG=True
+      - SECRET_KEY=${SECRET_KEY:-dev-only-secret-change-me}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-*}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-cdms123}@cdms-db:5432/${CDMS_DB:-cdms_db}
+      - VIETFUL_BASE_URL=http://vietful-service:8001
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-vietful_secret_key}
+    ports:
+      - "8000:8000"
+    depends_on:
+      cdms-db:
+        condition: service_healthy
+      vietful-service:
+        condition: service_started
+
+  worker:
+    build:
+      context: .
+      dockerfile: dockerfile
+      args:
+        DJANGO_ENV: local
+    container_name: cdms-worker
+    restart: unless-stopped
+    command: "worker"
+    volumes:
+      - ./cdms-backend:/cdms-backend
+      - ./entrypoint.sh:/app/entrypoint.sh
+    environment:
+      - DEBUG=True
+      - SECRET_KEY=${SECRET_KEY:-dev-only-secret-change-me}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-cdms123}@cdms-db:5432/${CDMS_DB:-cdms_db}
+      - VIETFUL_BASE_URL=http://vietful-service:8001
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-vietful_secret_key}
+    healthcheck:
+      disable: true
+    depends_on:
+      cdms-db:
+        condition: service_healthy
+      vietful-service:
+        condition: service_started
+
+volumes:
+  cdms_postgres_data:
+  vietful_postgres_data:
